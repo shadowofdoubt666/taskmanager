@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+frontend/node_modules/
+frontend/dist/
+backend/internal/web/dist/*
+!backend/internal/web/dist/.gitkeep
+docker-compose.override.yml

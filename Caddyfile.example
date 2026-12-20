@@ -1,0 +1,22 @@
+# Example Caddyfile for hosting TaskManager behind Caddy with automatic HTTPS.
+#
+# Option A: Root domain (set APP_BASE_PATH= and APP_PUBLIC_URL=https://tasks.example.com)
+# tasks.example.com {
+#     reverse_proxy taskmanager:8080 {
+#         header_up X-Real-IP {remote_host}
+#     }
+# }
+#
+# Option B: Subpath mount (set APP_BASE_PATH=/taskmanager and APP_PUBLIC_URL=https://example.com/taskmanager)
+example.com {
+    handle /taskmanager {
+        redir * /taskmanager/ 308
+    }
+
+    handle_path /taskmanager/* {
+        reverse_proxy taskmanager:8080 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Prefix /taskmanager
+        }
+    }
+}

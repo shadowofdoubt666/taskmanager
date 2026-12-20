@@ -1,0 +1,26 @@
+{
+  "id": "__BASE_PATH__/",
+  "name": "TaskManager",
+  "short_name": "Tasks",
+  "description": "Minimalist self-hosted task manager with Apple Liquid Glass design.",
+  "start_url": "__BASE_PATH__/",
+  "scope": "__BASE_PATH__/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#060911",
+  "theme_color": "#007aff",
+  "icons": [
+    {
+      "src": "__BASE_PATH__/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "__BASE_PATH__/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
