@@ -276,3 +276,80 @@ func TestSubpathCookieIsolationAndAccountDeletion(t *testing.T) {
 		t.Fatalf("expected 401 after account delete, got %d", rr.Code)
 	}
 }
+
+func TestAPITokenAuthAndRestrictions(t *testing.T) {
+	env := newTestEnv(t, "/taskmanager")
+	tokenVal := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	env.cfg.APIToken = []byte(tokenVal)
+	env.cfg.APITokenUserEmail = "owner@example.com"
+
+	doBearer := func(method, path, tok, payload string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(payload))
+		if payload != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		if tok != "" {
+			r.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rr := httptest.NewRecorder()
+		env.srv.ServeHTTP(rr, r)
+		return rr
+	}
+
+	// Valid token before user exists -> 401
+	if rr := doBearer(http.MethodGet, "/api/tasks", tokenVal, ""); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 before user exists, got %d", rr.Code)
+	}
+
+	// Create matching user
+	_, _, _ = env.createAuthedUser(t, "sub-owner", "owner@example.com")
+
+	// Wrong token -> 401
+	if rr := doBearer(http.MethodGet, "/api/tasks", "wrong-token-012345678901234567890123", ""); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on wrong token, got %d", rr.Code)
+	}
+
+	// GET /api/me with valid Bearer
+	if rr := doBearer(http.MethodGet, "/api/me", tokenVal, ""); rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /api/me with bearer, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// CRUD via Bearer without cookie/CSRF
+	rrCreate := doBearer(http.MethodPost, "/api/tasks", tokenVal, `{"title":"Buy coffee"}`)
+	if rrCreate.Code != http.StatusCreated {
+		t.Fatalf("expected 201 create task via bearer, got %d: %s", rrCreate.Code, rrCreate.Body.String())
+	}
+	var createdResp struct {
+		Version int64   `json:"version"`
+		Task    db.Task `json:"task"`
+	}
+	if err := json.Unmarshal(rrCreate.Body.Bytes(), &createdResp); err != nil {
+		t.Fatal(err)
+	}
+
+	rrPatch := doBearer(http.MethodPatch, "/api/tasks/"+createdResp.Task.ID, tokenVal, `{"completed":true}`)
+	if rrPatch.Code != http.StatusOK {
+		t.Fatalf("expected 200 patch task via bearer, got %d: %s", rrPatch.Code, rrPatch.Body.String())
+	}
+
+	rrList := doBearer(http.MethodGet, "/api/tasks", tokenVal, "")
+	if rrList.Code != http.StatusOK || !strings.Contains(rrList.Body.String(), "Buy coffee") {
+		t.Fatalf("expected 200 list tasks via bearer, got %d: %s", rrList.Code, rrList.Body.String())
+	}
+
+	rrDel := doBearer(http.MethodDelete, "/api/tasks/"+createdResp.Task.ID, tokenVal, "")
+	if rrDel.Code != http.StatusOK {
+		t.Fatalf("expected 200 delete task via bearer, got %d", rrDel.Code)
+	}
+
+	// Account-destructive & session endpoints must reject Bearer with 403
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodDelete, "/api/account"},
+		{http.MethodPost, "/auth/logout"},
+		{http.MethodPost, "/auth/logout-all"},
+	} {
+		if rr := doBearer(tc.method, tc.path, tokenVal, ""); rr.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for bearer on %s %s, got %d", tc.method, tc.path, rr.Code)
+		}
+	}
+}

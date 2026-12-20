@@ -40,7 +40,9 @@ type Config struct {
 	MaxSessionsPerUser int
 	MaxTotalUsers      int
 
-	AllowCDNFonts bool
+	AllowCDNFonts     bool
+	APIToken          []byte
+	APITokenUserEmail string
 }
 
 func Load() (*Config, error) {
@@ -126,6 +128,27 @@ func Load() (*Config, error) {
 	}
 	if cfg.DBMaxSizeMB < 4 {
 		return nil, errors.New("DB_MAX_SIZE_MB must be >= 4")
+	}
+
+	apiTokenRaw := strings.TrimSpace(os.Getenv("API_TOKEN"))
+	apiTokenEmail := strings.ToLower(strings.TrimSpace(os.Getenv("API_TOKEN_USER_EMAIL")))
+	if apiTokenRaw != "" {
+		if len(apiTokenRaw) < 32 {
+			return nil, errors.New("API_TOKEN must be at least 32 characters")
+		}
+		if rawSess := strings.TrimSpace(os.Getenv("SESSION_SECRET")); rawSess != "" &&
+			subtle.ConstantTimeCompare([]byte(apiTokenRaw), []byte(rawSess)) == 1 {
+			return nil, errors.New("API_TOKEN must be distinct from SESSION_SECRET")
+		}
+		if rawEnc := strings.TrimSpace(os.Getenv("DATA_ENCRYPTION_KEY")); rawEnc != "" &&
+			subtle.ConstantTimeCompare([]byte(apiTokenRaw), []byte(rawEnc)) == 1 {
+			return nil, errors.New("API_TOKEN must be distinct from DATA_ENCRYPTION_KEY")
+		}
+		if apiTokenEmail == "" {
+			return nil, errors.New("API_TOKEN_USER_EMAIL is required when API_TOKEN is set")
+		}
+		cfg.APIToken = []byte(apiTokenRaw)
+		cfg.APITokenUserEmail = apiTokenEmail
 	}
 
 	return cfg, nil

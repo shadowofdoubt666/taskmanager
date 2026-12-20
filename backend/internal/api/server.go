@@ -260,7 +260,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		s.writeRateLimited(w, ip, "", "me_ip")
 		return
 	}
-	sess, ok := s.requireSession(w, r)
+	sess, ok := s.requireAuth(w, r)
 	if !ok {
 		return
 	}
@@ -269,7 +269,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	csrf := security.ComputeCSRFToken(s.cfg.SessionSecret, sess.TokenHash)
+	csrf := ""
+	if !sess.IsAPIToken {
+		csrf = security.ComputeCSRFToken(s.cfg.SessionSecret, sess.TokenHash)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user": map[string]any{
 			"id":          sess.User.ID,
@@ -350,13 +353,13 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	setNoStore(w)
-	w.Header().Set("Vary", "Cookie")
+	w.Header().Set("Vary", "Cookie, Authorization")
 	ip := s.ips.ClientIP(r)
 	if !s.readIPLimiter.Allow(ip) {
 		s.writeRateLimited(w, ip, "", "tasks_read_ip")
 		return
 	}
-	sess, ok := s.requireSession(w, r)
+	sess, ok := s.requireAuth(w, r)
 	if !ok {
 		return
 	}
@@ -398,7 +401,7 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		s.writeRateLimited(w, ip, "", "tasks_write_ip")
 		return
 	}
-	sess, ok := s.requireSession(w, r)
+	sess, ok := s.requireAuth(w, r)
 	if !ok {
 		return
 	}
@@ -452,7 +455,7 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 		s.writeRateLimited(w, ip, "", "tasks_write_ip")
 		return
 	}
-	sess, ok := s.requireSession(w, r)
+	sess, ok := s.requireAuth(w, r)
 	if !ok {
 		return
 	}
@@ -521,7 +524,7 @@ func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 		s.writeRateLimited(w, ip, "", "tasks_write_ip")
 		return
 	}
-	sess, ok := s.requireSession(w, r)
+	sess, ok := s.requireAuth(w, r)
 	if !ok {
 		return
 	}
@@ -562,7 +565,7 @@ func (s *Server) handleClearCompleted(w http.ResponseWriter, r *http.Request) {
 		s.writeRateLimited(w, ip, "", "tasks_write_ip")
 		return
 	}
-	sess, ok := s.requireSession(w, r)
+	sess, ok := s.requireAuth(w, r)
 	if !ok {
 		return
 	}
@@ -587,7 +590,46 @@ func (s *Server) handleClearCompleted(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func parseBearerToken(r *http.Request) (string, bool) {
+	hdr := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(hdr) < 8 || !strings.EqualFold(hdr[:7], "Bearer ") {
+		return "", false
+	}
+	tok := strings.TrimSpace(hdr[7:])
+	if tok == "" {
+		return "", false
+	}
+	return tok, true
+}
+
+func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) (*db.SessionInfo, bool) {
+	if bearer, hasBearer := parseBearerToken(r); hasBearer {
+		if len(s.cfg.APIToken) == 0 || subtle.ConstantTimeCompare([]byte(bearer), s.cfg.APIToken) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid api token"})
+			return nil, false
+		}
+		user, err := s.store.GetUserByEmail(r.Context(), s.cfg.APITokenUserEmail)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "user lookup failed"})
+			return nil, false
+		}
+		if user == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "api token user not found"})
+			return nil, false
+		}
+		return &db.SessionInfo{
+			User:       *user,
+			IsAPIToken: true,
+		}, true
+	}
+	return s.requireSession(w, r)
+}
+
 func (s *Server) requireSession(w http.ResponseWriter, r *http.Request) (*db.SessionInfo, bool) {
+	if _, hasBearer := parseBearerToken(r); hasBearer {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "bearer token not permitted on this endpoint"})
+		return nil, false
+	}
 	c, err := r.Cookie(s.cfg.SessionCookieName())
 	if err != nil || c.Value == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
@@ -610,6 +652,9 @@ func (s *Server) requireSession(w http.ResponseWriter, r *http.Request) (*db.Ses
 }
 
 func (s *Server) requireCSRF(w http.ResponseWriter, r *http.Request, sess *db.SessionInfo, ip string) bool {
+	if sess.IsAPIToken {
+		return true
+	}
 	expected := security.ComputeCSRFToken(s.cfg.SessionSecret, sess.TokenHash)
 	if !security.VerifyCSRF(r, s.cfg.PublicOrigin, expected) {
 		s.audit.Event("csrf_rejected", http.StatusForbidden, ip, sess.User.ID, r.Method+" "+r.URL.Path)

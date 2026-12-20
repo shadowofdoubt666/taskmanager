@@ -35,8 +35,9 @@ type User struct {
 }
 
 type SessionInfo struct {
-	TokenHash []byte
-	User      User
+	TokenHash  []byte
+	User       User
+	IsAPIToken bool
 }
 
 type Task struct {
@@ -156,6 +157,22 @@ func (s *Store) UpsertGoogleUser(
 		DisplayName:  displayName,
 		TasksVersion: 1,
 	}, true, nil
+}
+
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, error) {
+	var u User
+	err := s.db.sql.QueryRowContext(
+		ctx,
+		"SELECT id, google_sub, email, display_name, tasks_version FROM users WHERE lower(email) = lower(?) LIMIT 1",
+		email,
+	).Scan(&u.ID, &u.GoogleSub, &u.Email, &u.DisplayName, &u.TasksVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
 }
 
 func (s *Store) CreateSession(ctx context.Context, userID string, maxSessionsPerUser int) (rawToken string, tokenHash []byte, expiresAt time.Time, err error) {
