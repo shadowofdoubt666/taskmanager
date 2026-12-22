@@ -12,3 +12,6 @@ frontend/dist/
 backend/internal/web/dist/*
 !backend/internal/web/dist/.gitkeep
 docker-compose.override.yml
+
+# Local planning specs
+.specs/
